@@ -74,8 +74,11 @@ jobs:
           TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
-          npm install --global --ignore-scripts --prefix "$RUNNER_TEMP/tex2lean-npm" "./artifact/tex2lean-${TAG#v}.tgz"
-          export PATH="$RUNNER_TEMP/tex2lean-npm/bin:$RUNNER_TEMP/tex2lean-npm:$PATH"
+          prefix="$RUNNER_TEMP/tex2lean-npm"
+          npm install --global --ignore-scripts --prefix "$prefix" "./artifact/tex2lean-${TAG#v}.tgz"
+          # Git Bash splits PATH at the colon in D:\a\_temp, so convert it first.
+          if [ "$RUNNER_OS" = Windows ]; then prefix="$(cygpath -u "$prefix")"; fi
+          export PATH="$prefix/bin:$prefix:$PATH"
           test "$(tex2lean --version)" = "${TAG#v}"
           tex2lean --help > help.txt
           grep -q '^tex2lean' help.txt
