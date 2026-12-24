@@ -5,8 +5,9 @@ All rights reserved.
 1. GRANT
 
    Permission is granted, free of charge, to any person or organization to
-   install and use the "Tex2Lean" extension as distributed through
-   the Visual Studio Marketplace or as an official .vsix release, for any
+   install and use Tex2Lean as distributed through the Visual Studio
+   Marketplace, official .vsix and CLI releases, or the official tex2lean
+   package on the npm registry, for any
    purpose, including commercial and academic research.
 
    Output produced by the extension — blueprints, agent briefs, handoff
@@ -67,4 +68,4 @@ All rights reserved.
    This license terminates automatically if you breach section 2. On
    termination you must stop using and uninstall the extension.
 
-For permissions beyond this license, contact meel@gatech.edu.
+For permissions beyond this license, contact meel@cs.toronto.edu.

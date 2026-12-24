@@ -1,0 +1,124 @@
+name: Publish npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Public release tag to publish or retry (vX.Y.Z)"
+        required: true
+        type: string
+      dry_run:
+        description: "Verify installation without publishing to npm"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download this release's npm artifact
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          # Manual retries must also refer to an already published release.
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" = false
+          mkdir artifact
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "tex2lean-${TAG#v}.tgz" --pattern npm-checksums.txt --dir artifact
+          node npm-release.mjs artifact "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-release
+          path: artifact/*
+
+  install:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [22.14.0, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release
+          path: artifact
+      - name: Install the exact tarball and run the CLI
+        shell: bash
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          npm install --global --ignore-scripts --prefix "$RUNNER_TEMP/tex2lean-npm" "./artifact/tex2lean-${TAG#v}.tgz"
+          export PATH="$RUNNER_TEMP/tex2lean-npm/bin:$RUNNER_TEMP/tex2lean-npm:$PATH"
+          test "$(tex2lean --version)" = "${TAG#v}"
+          tex2lean --help > help.txt
+          grep -q '^tex2lean' help.txt
+
+  publish:
+    needs: [verify, install]
+    if: github.event_name == 'release' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # OIDC requires npm >=11.5.1; pin the client rather than relying on the runner.
+      - run: npm install --global npm@11.19.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-release
+          path: artifact
+      - name: Check whether these exact bytes are already published
+        id: registry
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { verifyNpmRelease, npmVersionExists } from './npm-release.mjs';
+          const { archive, version } = verifyNpmRelease('artifact', process.env.TAG);
+          const exists = await npmVersionExists(archive, version);
+          appendFileSync(process.env.GITHUB_OUTPUT, `exists=${exists}\n`);
+          JS
+      - name: Publish the verified release tarball using npm trusted publishing
+        if: steps.registry.outputs.exists != 'true'
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist_tag=latest
+          if [[ "$TAG" == *-* ]]; then dist_tag=next; fi
+          npm publish "./artifact/tex2lean-${TAG#v}.tgz" --ignore-scripts --access public --tag "$dist_tag"
